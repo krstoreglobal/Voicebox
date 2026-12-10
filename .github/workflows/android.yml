@@ -3,7 +3,7 @@ name: Build VB Android APK
 
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
   workflow_dispatch:
 
 permissions:
@@ -26,13 +26,13 @@ jobs:
       - name: Restore permanent VB debug signing key
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: vb-debug-signing-key-v3
+          path: ~/.config/.android/debug.keystore
+          key: vb-debug-signing-key-v4
 
       - name: Create permanent VB debug signing key if missing
         shell: bash
         run: |
-          KEYSTORE="$HOME/.android/debug.keystore"
+          KEYSTORE="$HOME/.config/.android/debug.keystore"
           mkdir -p "$(dirname "$KEYSTORE")"
 
           if [ ! -f "$KEYSTORE" ]; then
