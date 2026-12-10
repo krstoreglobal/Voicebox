@@ -1,6 +1,8 @@
 
 package com.vb.voicebox
 
+import java.util.UUID
+
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -17,6 +19,7 @@ class FirestoreGroupRepository {
     }
 
     // CREATE A NEW GROUP
+    // The creator automatically becomes the admin.
     fun createGroup(
         groupName: String,
         isPrivate: Boolean,
@@ -38,10 +41,12 @@ class FirestoreGroupRepository {
 
         val groupRef = db.collection("groups").document()
 
+        val visibility = if (isPrivate) "private" else "public"
+
         val groupData = hashMapOf<String, Any>(
             "name" to name,
             "createdBy" to uid,
-            "visibility" to if (isPrivate) "private" else "public",
+            "visibility" to visibility,
             "createdAt" to FieldValue.serverTimestamp()
         )
 
@@ -54,7 +59,7 @@ class FirestoreGroupRepository {
         val userGroupData = hashMapOf<String, Any>(
             "groupId" to groupRef.id,
             "name" to name,
-            "visibility" to if (isPrivate) "private" else "public"
+            "visibility" to visibility
         )
 
         db.runBatch { batch ->
@@ -76,6 +81,157 @@ class FirestoreGroupRepository {
 
         }.addOnSuccessListener {
             onResult(true, groupRef.id)
+        }.addOnFailureListener { error ->
+            onResult(false, error.localizedMessage)
+        }
+    }
+
+    // CREATE A GROUP INVITATION CODE
+    // Only an existing group admin can create a code.
+    fun createInviteCode(
+        groupId: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val uid = currentUid()
+
+        if (uid == null) {
+            onResult(false, "Please sign in first.")
+            return
+        }
+
+        val code = UUID.randomUUID()
+            .toString()
+            .replace("-", "")
+            .take(16)
+            .uppercase()
+
+        val memberRef = db.collection("groups")
+            .document(groupId)
+            .collection("members")
+            .document(uid)
+
+        val inviteRef = db.collection("groupInvites")
+            .document(code)
+
+        db.runTransaction { transaction ->
+
+            val member = transaction.get(memberRef)
+
+            if (!member.exists() ||
+                member.getString("role") != "admin"
+            ) {
+                throw IllegalStateException(
+                    "Only group admins can create invitations."
+                )
+            }
+
+            transaction.set(
+                inviteRef,
+                mapOf(
+                    "groupId" to groupId,
+                    "createdBy" to uid,
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            code
+
+        }.addOnSuccessListener { invitationCode ->
+            onResult(true, invitationCode)
+        }.addOnFailureListener { error ->
+            onResult(false, error.localizedMessage)
+        }
+    }
+
+    // JOIN A GROUP USING AN INVITATION CODE
+    fun joinGroupByInviteCode(
+        invitationCode: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val uid = currentUid()
+
+        if (uid == null) {
+            onResult(false, "Please sign in first.")
+            return
+        }
+
+        val code = invitationCode.trim().uppercase()
+
+        if (code.isEmpty()) {
+            onResult(false, "Enter an invitation code.")
+            return
+        }
+
+        val inviteRef = db.collection("groupInvites")
+            .document(code)
+
+        db.runTransaction { transaction ->
+
+            val invite = transaction.get(inviteRef)
+
+            if (!invite.exists() ||
+                invite.getBoolean("active") != true
+            ) {
+                throw IllegalStateException(
+                    "Invalid or inactive invitation code."
+                )
+            }
+
+            val groupId = invite.getString("groupId")
+                ?: throw IllegalStateException(
+                    "This invitation is invalid."
+                )
+
+            val groupRef = db.collection("groups")
+                .document(groupId)
+
+            val group = transaction.get(groupRef)
+
+            if (!group.exists()) {
+                throw IllegalStateException(
+                    "This group no longer exists."
+                )
+            }
+
+            val memberRef = groupRef.collection("members")
+                .document(uid)
+
+            val existingMember = transaction.get(memberRef)
+
+            val groupName = group.getString("name") ?: "VB Group"
+            val visibility = group.getString("visibility") ?: "private"
+
+            val userGroupRef = db.collection("users")
+                .document(uid)
+                .collection("groups")
+                .document(groupId)
+
+            if (!existingMember.exists()) {
+                transaction.set(
+                    memberRef,
+                    mapOf(
+                        "uid" to uid,
+                        "role" to "member",
+                        "inviteCode" to code,
+                        "joinedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            transaction.set(
+                userGroupRef,
+                mapOf(
+                    "groupId" to groupId,
+                    "name" to groupName,
+                    "visibility" to visibility
+                )
+            )
+
+            groupId
+
+        }.addOnSuccessListener { groupId ->
+            onResult(true, groupId)
         }.addOnFailureListener { error ->
             onResult(false, error.localizedMessage)
         }
@@ -154,7 +310,6 @@ class FirestoreGroupRepository {
         message: String,
         onResult: (Boolean, String?) -> Unit
     ) {
-
         val uid = currentUid()
 
         if (uid == null) {
