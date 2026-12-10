@@ -1,0 +1,43 @@
+
+name: VB Firestore Security Tests
+
+on:
+  push:
+    branches:
+      - firestore-security-tests
+    paths:
+      - "firestore-tests/**"
+      - ".github/workflows/firestore-security-tests.yml"
+
+  pull_request:
+    paths:
+      - "firestore-tests/**"
+      - ".github/workflows/firestore-security-tests.yml"
+
+jobs:
+  firestore-tests:
+    name: Run Firestore Emulator Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install test dependencies
+        working-directory: firestore-tests
+        run: npm install
+
+      - name: Run Firestore security tests
+        working-directory: firestore-tests
+        run: npx --yes firebase-tools@latest emulators:exec --only firestore --project demo-vb-firestore-tests "npm test"
