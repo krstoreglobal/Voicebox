@@ -18,8 +18,7 @@ class FirestoreGroupRepository {
         return auth.currentUser?.uid
     }
 
-    // CREATE A NEW GROUP
-    // The creator automatically becomes the admin.
+    // CREATE A GROUP
     fun createGroup(
         groupName: String,
         isPrivate: Boolean,
@@ -40,7 +39,6 @@ class FirestoreGroupRepository {
         }
 
         val groupRef = db.collection("groups").document()
-
         val visibility = if (isPrivate) "private" else "public"
 
         val groupData = hashMapOf<String, Any>(
@@ -86,8 +84,9 @@ class FirestoreGroupRepository {
         }
     }
 
-    // CREATE A GROUP INVITATION CODE
-    // Only an existing group admin can create a code.
+    // CREATE AN INVITATION CODE
+    // Admins can invite to any group.
+    // Members can invite to public groups.
     fun createInviteCode(
         groupId: String,
         onResult: (Boolean, String?) -> Unit
@@ -110,18 +109,32 @@ class FirestoreGroupRepository {
             .collection("members")
             .document(uid)
 
+        val groupRef = db.collection("groups")
+            .document(groupId)
+
         val inviteRef = db.collection("groupInvites")
             .document(code)
 
         db.runTransaction { transaction ->
 
             val member = transaction.get(memberRef)
+            val group = transaction.get(groupRef)
 
-            if (!member.exists() ||
-                member.getString("role") != "admin"
-            ) {
+            if (!member.exists() || !group.exists()) {
                 throw IllegalStateException(
-                    "Only group admins can create invitations."
+                    "You are not a member of this group."
+                )
+            }
+
+            val role = member.getString("role")
+            val visibility = group.getString("visibility")
+
+            val allowed = role == "admin" ||
+                (role == "member" && visibility == "public")
+
+            if (!allowed) {
+                throw IllegalStateException(
+                    "Only admins can invite members to private groups."
                 )
             }
 
@@ -129,6 +142,8 @@ class FirestoreGroupRepository {
                 inviteRef,
                 mapOf(
                     "groupId" to groupId,
+                    "groupName" to (group.getString("name") ?: "VB Group"),
+                    "visibility" to (visibility ?: "private"),
                     "createdBy" to uid,
                     "active" to true,
                     "createdAt" to FieldValue.serverTimestamp()
@@ -144,7 +159,7 @@ class FirestoreGroupRepository {
         }
     }
 
-    // JOIN A GROUP USING AN INVITATION CODE
+    // JOIN USING AN INVITATION CODE
     fun joinGroupByInviteCode(
         invitationCode: String,
         onResult: (Boolean, String?) -> Unit
@@ -180,27 +195,21 @@ class FirestoreGroupRepository {
 
             val groupId = invite.getString("groupId")
                 ?: throw IllegalStateException(
-                    "This invitation is invalid."
+                    "Invalid invitation."
                 )
 
-            val groupRef = db.collection("groups")
+            val groupName = invite.getString("groupName")
+                ?: "VB Group"
+
+            val visibility = invite.getString("visibility")
+                ?: "private"
+
+            val memberRef = db.collection("groups")
                 .document(groupId)
-
-            val group = transaction.get(groupRef)
-
-            if (!group.exists()) {
-                throw IllegalStateException(
-                    "This group no longer exists."
-                )
-            }
-
-            val memberRef = groupRef.collection("members")
+                .collection("members")
                 .document(uid)
 
             val existingMember = transaction.get(memberRef)
-
-            val groupName = group.getString("name") ?: "VB Group"
-            val visibility = group.getString("visibility") ?: "private"
 
             val userGroupRef = db.collection("users")
                 .document(uid)
@@ -260,7 +269,6 @@ class FirestoreGroupRepository {
                 if (snapshot == null) return@addSnapshotListener
 
                 val groups = snapshot.documents.map { document ->
-
                     mapOf(
                         "groupId" to document.id,
                         "name" to (document.getString("name") ?: ""),
