@@ -41,11 +41,21 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
-            MaterialTheme {
-                VoiceboxApp()
+            MaterialTheme(
+    colorScheme = darkColorScheme(
+        primary = androidx.compose.ui.graphics.Color(0xFFFFD700),
+        secondary = androidx.compose.ui.graphics.Color(0xFFFFD700),
+        background = androidx.compose.ui.graphics.Color(0xFF0B0B0B),
+        surface = androidx.compose.ui.graphics.Color(0xFF141414),
+        onPrimary = androidx.compose.ui.graphics.Color(0xFF000000),
+        onBackground = androidx.compose.ui.graphics.Color(0xFFFFFFFF),
+        onSurface = androidx.compose.ui.graphics.Color(0xFFFFFFFF)
+    )
+) {
+    VoiceboxApp()
+}
             }
-        }
-    }
+    } 
 }
 
 fun Context.findActivity(): Activity? {
