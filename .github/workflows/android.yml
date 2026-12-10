@@ -26,13 +26,13 @@ jobs:
       - name: Restore permanent VB debug signing key
         uses: actions/cache@v4
         with:
-          path: ~/.config/.android/debug.keystore
-          key: vb-debug-signing-key-v2
+          path: ~/.android/debug.keystore
+          key: vb-debug-signing-key-v3
 
       - name: Create permanent VB debug signing key if missing
         shell: bash
         run: |
-          KEYSTORE="$HOME/.config/.android/debug.keystore"
+          KEYSTORE="$HOME/.android/debug.keystore"
           mkdir -p "$(dirname "$KEYSTORE")"
 
           if [ ! -f "$KEYSTORE" ]; then
