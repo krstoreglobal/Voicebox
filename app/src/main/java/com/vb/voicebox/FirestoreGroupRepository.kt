@@ -38,6 +38,11 @@ class FirestoreGroupRepository {
             return
         }
 
+        if (name.length > 80) {
+            onResult(false, "Group name is too long.")
+            return
+        }
+
         val groupRef = db.collection("groups").document()
         val visibility = if (isPrivate) "private" else "public"
 
@@ -159,104 +164,95 @@ class FirestoreGroupRepository {
         }
     }
 
-    
-// JOIN USING AN INVITATION CODE
-fun joinGroupByInviteCode(
-    invitationCode: String,
-    onResult: (Boolean, String?) -> Unit
-) {
-    val uid = currentUid()
+    // JOIN USING AN INVITATION CODE
+    // Does not read the group document.
+    fun joinGroupByInviteCode(
+        invitationCode: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val uid = currentUid()
 
-    if (uid == null) {
-        onResult(false, "Please sign in first.")
-        return
-    }
-
-    val code = invitationCode.trim().uppercase()
-
-    if (!code.matches(Regex("[A-F0-9]{16}"))) {
-        onResult(false, "Enter a valid invitation code.")
-        return
-    }
-
-    val inviteRef = db.collection("groupInvites")
-        .document(code)
-
-    db.runTransaction { transaction ->
-
-        val invite = transaction.get(inviteRef)
-
-        if (!invite.exists() ||
-            invite.getBoolean("active") != true
-        ) {
-            throw IllegalStateException(
-                "Invalid or inactive invitation code."
-            )
+        if (uid == null) {
+            onResult(false, "Please sign in first.")
+            return
         }
 
-        val groupId = invite.getString("groupId")
-            ?: throw IllegalStateException("Invalid invitation.")
+        val code = invitationCode.trim().uppercase()
 
-        // Always read the actual group document.
-        val groupRef = db.collection("groups")
-            .document(groupId)
-
-        val group = transaction.get(groupRef)
-
-        if (!group.exists()) {
-            throw IllegalStateException("This group no longer exists.")
+        if (!code.matches(Regex("[A-F0-9]{16}"))) {
+            onResult(false, "Enter a valid invitation code.")
+            return
         }
 
-        val groupName = group.getString("name")
-            ?: "VB Group"
+        val inviteRef = db.collection("groupInvites")
+            .document(code)
 
-        val visibility = group.getString("visibility")
-            ?: throw IllegalStateException("Invalid group settings.")
+        db.runTransaction { transaction ->
 
-        if (visibility != "public" && visibility != "private") {
-            throw IllegalStateException("Invalid group settings.")
-        }
+            val invite = transaction.get(inviteRef)
 
-        val memberRef = groupRef.collection("members")
-            .document(uid)
+            if (!invite.exists() ||
+                invite.getBoolean("active") != true
+            ) {
+                throw IllegalStateException(
+                    "Invalid or inactive invitation code."
+                )
+            }
 
-        val existingMember = transaction.get(memberRef)
+            val groupId = invite.getString("groupId")
+                ?: throw IllegalStateException("Invalid invitation.")
 
-        val userGroupRef = db.collection("users")
-            .document(uid)
-            .collection("groups")
-            .document(groupId)
+            val groupName = invite.getString("groupName")
+                ?: throw IllegalStateException("Invalid group name.")
 
-        if (!existingMember.exists()) {
+            val visibility = invite.getString("visibility")
+                ?: throw IllegalStateException("Invalid group settings.")
+
+            if (visibility != "public" && visibility != "private") {
+                throw IllegalStateException("Invalid group settings.")
+            }
+
+            val memberRef = db.collection("groups")
+                .document(groupId)
+                .collection("members")
+                .document(uid)
+
+            val existingMember = transaction.get(memberRef)
+
+            val userGroupRef = db.collection("users")
+                .document(uid)
+                .collection("groups")
+                .document(groupId)
+
+            if (!existingMember.exists()) {
+                transaction.set(
+                    memberRef,
+                    mapOf(
+                        "uid" to uid,
+                        "role" to "member",
+                        "inviteCode" to code,
+                        "joinedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
             transaction.set(
-                memberRef,
+                userGroupRef,
                 mapOf(
-                    "uid" to uid,
-                    "role" to "member",
-                    "inviteCode" to code,
-                    "joinedAt" to FieldValue.serverTimestamp()
+                    "groupId" to groupId,
+                    "name" to groupName,
+                    "visibility" to visibility
                 )
             )
+
+            groupId
+
+        }.addOnSuccessListener { groupId ->
+            onResult(true, groupId)
+        }.addOnFailureListener { error ->
+            onResult(false, error.localizedMessage)
         }
-
-        transaction.set(
-            userGroupRef,
-            mapOf(
-                "groupId" to groupId,
-                "name" to groupName,
-                "visibility" to visibility
-            )
-        )
-
-        groupId
-
-    }.addOnSuccessListener { groupId ->
-        onResult(true, groupId)
-    }.addOnFailureListener { error ->
-        onResult(false, error.localizedMessage)
     }
-}
-
 
     // LISTEN TO MY GROUPS IN REAL TIME
     fun listenToMyGroups(
@@ -316,8 +312,8 @@ fun joinGroupByInviteCode(
 
                 if (snapshot == null) return@addSnapshotListener
 
-                val messages = snapshot.documents.mapNotNull {
-                    it.data
+                val messages = snapshot.documents.mapNotNull { document ->
+                    document.data
                 }
 
                 onUpdate(messages)
@@ -341,6 +337,11 @@ fun joinGroupByInviteCode(
 
         if (content.isEmpty()) {
             onResult(false, "Message cannot be empty.")
+            return
+        }
+
+        if (content.length > 4000) {
+            onResult(false, "Message is too long.")
             return
         }
 
