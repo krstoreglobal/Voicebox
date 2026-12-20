@@ -4,8 +4,7 @@ const path = require("node:path");
 
 const {
   initializeTestEnvironment,
-  assertFails,
-  cleanupTestEnvironment
+  assertFails
 } = require("@firebase/rules-unit-testing");
 
 const {
@@ -39,7 +38,7 @@ describe("VB Firestore security rules - safe baseline", function () {
 
   after(async function () {
     if (testEnv) {
-      await cleanupTestEnvironment(testEnv);
+      await testEnv.cleanup();
     }
   });
 
