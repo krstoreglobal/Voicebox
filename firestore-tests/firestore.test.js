@@ -10,7 +10,9 @@ const {
 const {
   doc,
   getDoc,
-  setDoc
+  setDoc,
+  collection,
+  getDocs
 } = require("firebase/firestore");
 
 const PROJECT_ID = "demo-vb-firestore-tests";
@@ -75,6 +77,14 @@ describe("VB Firestore security rules - safe baseline", function () {
       setDoc(doc(db, "groups/test-group"), {
         name: "Unauthorized group"
       })
+    );
+  });
+
+  it("blocks unauthenticated group listing", async function () {
+    const db = testEnv.unauthenticatedContext().firestore();
+
+    await assertFails(
+      getDocs(collection(db, "groups"))
     );
   });
 });
