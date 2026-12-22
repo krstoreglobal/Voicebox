@@ -3,6 +3,92 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isGroupMember(groupId) {
+      return signedIn()
+        && exists(
+          /databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)
+        );
+    }
+
+    function isGroupAdmin(groupId) {
+      return signedIn()
+        && get(
+          /databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)
+        ).data.role == "admin";
+    }
+
+    // USER PROFILES AND SETTINGS
+    match /users/{uid} {
+      allow read: if isSelf(uid);
+      allow write: if false;
+
+      match /settings/{settingId} {
+        allow read: if isSelf(uid);
+
+        // A user can change only their own group-add preference.
+        allow create, update: if isSelf(uid)
+          && settingId == "privacy"
+          && request.resource.data.keys().hasOnly(["allowGroupAdds"])
+          && request.resource.data.allowGroupAdds is bool;
+
+        allow delete: if false;
+      }
+
+      match /groups/{groupId} {
+        allow read: if isSelf(uid);
+        // Group summaries will be created by trusted backend logic.
+        allow write: if false;
+      }
+    }
+
+    // GROUPS
+    match /groups/{groupId} {
+      allow read: if isGroupMember(groupId);
+      // Group creation and metadata changes require trusted backend logic.
+      allow create, update, delete: if false;
+
+      match /members/{memberUid} {
+        allow read: if isGroupMember(groupId)
+          && (memberUid == request.auth.uid || isGroupAdmin(groupId));
+
+        // Membership changes require trusted backend logic.
+        allow create, update, delete: if false;
+      }
+
+      match /messages/{messageId} {
+        allow read: if isGroupMember(groupId);
+
+        allow create: if isGroupMember(groupId)
+          && request.resource.data.keys().hasOnly([
+            "senderUid",
+            "text",
+            "createdAt"
+          ])
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 4000
+          && request.resource.data.createdAt == request.time;
+
+        allow update, delete: if false;
+      }
+    }
+
+    // INVITATIONS: trusted backend only for now.
+    match /groupInvites/{inviteCode} {
+      allow read, write: if false;
+    }
+
+    // DENY EVERYTHING ELSE
     match /{document=**} {
       allow read, write: if false;
     }
