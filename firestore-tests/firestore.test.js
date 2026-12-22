@@ -12,7 +12,8 @@ const {
   getDoc,
   setDoc,
   collection,
-  getDocs
+  getDocs,
+  deleteDoc
 } = require("firebase/firestore");
 
 const PROJECT_ID = "demo-vb-firestore-tests";
@@ -43,6 +44,8 @@ describe("VB Firestore security rules - safe baseline", function () {
       await testEnv.cleanup();
     }
   });
+
+  // EXISTING SECURITY TESTS
 
   it("blocks unauthenticated reads", async function () {
     const db = testEnv.unauthenticatedContext().firestore();
@@ -87,4 +90,62 @@ describe("VB Firestore security rules - safe baseline", function () {
       getDocs(collection(db, "groups"))
     );
   });
+
+  // GROUP PRIVACY SECURITY TESTS
+
+  it("blocks a client from changing its group-add privacy setting", async function () {
+    const db = testEnv.authenticatedContext("target-user").firestore();
+
+    await assertFails(
+      setDoc(doc(db, "users/target-user/settings/privacy"), {
+        allowGroupAdds: true
+      })
+    );
+  });
+
+  it("blocks a client from directly adding another user", async function () {
+    const db = testEnv.authenticatedContext("group-admin").firestore();
+
+    await assertFails(
+      setDoc(doc(db, "groups/test-group/members/target-user"), {
+        uid: "target-user",
+        role: "member"
+      })
+    );
+  });
+
+  it("blocks a client from creating another user's group summary", async function () {
+    const db = testEnv.authenticatedContext("group-admin").firestore();
+
+    await assertFails(
+      setDoc(doc(db, "users/target-user/groups/test-group"), {
+        groupId: "test-group",
+        name: "Test Group",
+        visibility: "public"
+      })
+    );
+  });
+
+  it("blocks a client from creating an invitation document", async function () {
+    const db = testEnv.authenticatedContext("group-admin").firestore();
+
+    await assertFails(
+      setDoc(doc(db, "groupInvites/ABCDEF0123456789"), {
+        groupId: "test-group",
+        groupName: "Test Group",
+        visibility: "public",
+        createdBy: "group-admin",
+        active: true
+      })
+    );
+  });
+
+  it("blocks a client from deleting a group membership", async function () {
+    const db = testEnv.authenticatedContext("group-admin").firestore();
+
+    await assertFails(
+      deleteDoc(doc(db, "groups/test-group/members/existing-user"))
+    );
+  });
+
 });
