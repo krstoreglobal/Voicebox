@@ -1,4 +1,3 @@
-
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -39,6 +38,33 @@ describe("VB Firestore security rules", function () {
         port: 8080,
         rules
       }
+    });
+
+    // Create test group data without applying security rules.
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+
+      await setDoc(doc(db, "groups/message-group"), {
+        name: "Message Test Group",
+        createdBy: "group-admin",
+        visibility: "public"
+      });
+
+      await setDoc(
+        doc(db, "groups/message-group/members/group-admin"),
+        {
+          uid: "group-admin",
+          role: "admin"
+        }
+      );
+
+      await setDoc(
+        doc(db, "groups/message-group/members/group-member"),
+        {
+          uid: "group-member",
+          role: "member"
+        }
+      );
     });
   });
 
@@ -199,5 +225,72 @@ describe("VB Firestore security rules", function () {
       createdBy: "group-admin",
       active: true
     }));
+  });
+
+  // MESSAGE SECURITY TESTS
+
+  it("allows a group member to send a message", async function () {
+    const db = testEnv.authenticatedContext("group-member").firestore();
+
+    await assertSucceeds(setDoc(
+      doc(db, "groups/message-group/messages/member-message"),
+      {
+        senderUid: "group-member",
+        text: "Hello VB group!",
+        createdAt: serverTimestamp()
+      }
+    ));
+  });
+
+  it("allows a group admin to send a message", async function () {
+    const db = testEnv.authenticatedContext("group-admin").firestore();
+
+    await assertSucceeds(setDoc(
+      doc(db, "groups/message-group/messages/admin-message"),
+      {
+        senderUid: "group-admin",
+        text: "Welcome to VB!",
+        createdAt: serverTimestamp()
+      }
+    ));
+  });
+
+  it("blocks a non-member from sending a message", async function () {
+    const db = testEnv.authenticatedContext("outsider").firestore();
+
+    await assertFails(setDoc(
+      doc(db, "groups/message-group/messages/outsider-message"),
+      {
+        senderUid: "outsider",
+        text: "Unauthorized message",
+        createdAt: serverTimestamp()
+      }
+    ));
+  });
+
+  it("blocks a member from pretending to be another sender", async function () {
+    const db = testEnv.authenticatedContext("group-member").firestore();
+
+    await assertFails(setDoc(
+      doc(db, "groups/message-group/messages/fake-sender-message"),
+      {
+        senderUid: "group-admin",
+        text: "Fake identity",
+        createdAt: serverTimestamp()
+      }
+    ));
+  });
+
+  it("blocks empty messages", async function () {
+    const db = testEnv.authenticatedContext("group-member").firestore();
+
+    await assertFails(setDoc(
+      doc(db, "groups/message-group/messages/empty-message"),
+      {
+        senderUid: "group-member",
+        text: "",
+        createdAt: serverTimestamp()
+      }
+    ));
   });
 });
