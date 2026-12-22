@@ -12,18 +12,57 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == uid;
     }
 
+    function memberPath(groupId, uid) {
+      return /databases/$(database)/documents/groups/$(groupId)/members/$(uid);
+    }
+
+    function groupPath(groupId) {
+      return /databases/$(database)/documents/groups/$(groupId);
+    }
+
+    function userGroupPath(uid, groupId) {
+      return /databases/$(database)/documents/users/$(uid)/groups/$(groupId);
+    }
+
     function isGroupMember(groupId) {
       return signedIn()
-        && exists(
-          /databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)
-        );
+        && exists(memberPath(groupId, request.auth.uid));
     }
 
     function isGroupAdmin(groupId) {
-      return signedIn()
-        && get(
-          /databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)
-        ).data.role == "admin";
+      return isGroupMember(groupId)
+        && get(memberPath(groupId, request.auth.uid)).data.role == "admin";
+    }
+
+    function validGroupData() {
+      return request.resource.data.keys().hasOnly([
+          "name",
+          "createdBy",
+          "visibility",
+          "createdAt"
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.visibility in ["public", "private"]
+        && request.resource.data.createdAt == request.time;
+    }
+
+    function validInitialAdmin(groupId) {
+      return getAfter(memberPath(groupId, request.auth.uid)).data.uid
+          == request.auth.uid
+        && getAfter(memberPath(groupId, request.auth.uid)).data.role
+          == "admin";
+    }
+
+    function validInitialSummary(groupId) {
+      return getAfter(userGroupPath(request.auth.uid, groupId)).data.groupId
+          == groupId
+        && getAfter(userGroupPath(request.auth.uid, groupId)).data.name
+          == request.resource.data.name
+        && getAfter(userGroupPath(request.auth.uid, groupId)).data.visibility
+          == request.resource.data.visibility;
     }
 
     // USER PROFILES AND SETTINGS
@@ -34,7 +73,6 @@ service cloud.firestore {
       match /settings/{settingId} {
         allow read: if isSelf(uid);
 
-        // A user can change only their own group-add preference.
         allow create, update: if isSelf(uid)
           && settingId == "privacy"
           && request.resource.data.keys().hasOnly(["allowGroupAdds"])
@@ -43,28 +81,76 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // USER GROUP SUMMARIES
       match /groups/{groupId} {
+
         allow read: if isSelf(uid);
-        // Group summaries will be created by trusted backend logic.
-        allow write: if false;
+
+        // Summary must be created in the same batch as
+        // the group and its first admin membership.
+        allow create: if isSelf(uid)
+          && request.resource.data.keys().hasOnly([
+            "groupId",
+            "name",
+            "visibility"
+          ])
+          && request.resource.data.groupId == groupId
+          && request.resource.data.name is string
+          && request.resource.data.visibility in ["public", "private"]
+          && getAfter(groupPath(groupId)).data.createdBy == uid
+          && getAfter(memberPath(groupId, uid)).data.role == "admin";
+
+        allow update, delete: if false;
       }
     }
 
     // GROUPS
     match /groups/{groupId} {
+
       allow read: if isGroupMember(groupId);
-      // Group creation and metadata changes require trusted backend logic.
-      allow create, update, delete: if false;
 
+      // Group creation requires the initial admin and summary
+      // to be included in the same atomic batch.
+      allow create: if signedIn()
+        && validGroupData()
+        && validInitialAdmin(groupId)
+        && validInitialSummary(groupId);
+
+      allow update, delete: if false;
+
+      // MEMBERS
       match /members/{memberUid} {
-        allow read: if isGroupMember(groupId)
-          && (memberUid == request.auth.uid || isGroupAdmin(groupId));
 
-        // Membership changes require trusted backend logic.
-        allow create, update, delete: if false;
+        allow read: if isGroupMember(groupId)
+          && (
+            memberUid == request.auth.uid
+            || isGroupAdmin(groupId)
+          );
+
+        // Only the first admin can be created by the
+        // group-creation batch. Other membership changes
+        // remain blocked until a trusted workflow is added.
+        allow create: if signedIn()
+          && memberUid == request.auth.uid
+          && request.resource.data.keys().hasOnly([
+            "uid",
+            "role",
+            "joinedAt"
+          ])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.role == "admin"
+          && request.resource.data.joinedAt == request.time
+          && getAfter(groupPath(groupId)).data.createdBy
+            == request.auth.uid
+          && getAfter(userGroupPath(request.auth.uid, groupId))
+            .data.groupId == groupId;
+
+        allow update, delete: if false;
       }
 
+      // GROUP MESSAGES
       match /messages/{messageId} {
+
         allow read: if isGroupMember(groupId);
 
         allow create: if isGroupMember(groupId)
@@ -83,7 +169,7 @@ service cloud.firestore {
       }
     }
 
-    // INVITATIONS: trusted backend only for now.
+    // INVITATIONS: BLOCKED UNTIL SECURE WORKFLOW IS READY
     match /groupInvites/{inviteCode} {
       allow read, write: if false;
     }
