@@ -612,12 +612,8 @@ fun MainVBScreen() {
                         onGroupClick = { openedGroup = it }
                     )
 
-                    1 -> GroupsScreen(
-                        groups = groups,
-                        onCreate = { addGroup(it) },
-                        onJoin = { addGroup(it) },
-                        onGroupClick = { openedGroup = it }
-                    )
+                    1 -> FirestoreGroupsScreen()
+                    
 
                     2 -> SimpleScreen("Voice and video calls")
                     3 -> SimpleScreen("Personal and group status")
