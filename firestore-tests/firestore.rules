@@ -1,0 +1,246 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function groupPath(groupId) {
+      return /databases/$(database)/documents/groups/$(groupId);
+    }
+
+    function memberPath(groupId, uid) {
+      return /databases/$(database)/documents/groups/$(groupId)/members/$(uid);
+    }
+
+    function userGroupPath(uid, groupId) {
+      return /databases/$(database)/documents/users/$(uid)/groups/$(groupId);
+    }
+
+    function invitePath(code) {
+      return /databases/$(database)/documents/groupInvites/$(code);
+    }
+
+    function isGroupMember(groupId) {
+      return signedIn()
+        && exists(memberPath(groupId, request.auth.uid));
+    }
+
+    function isGroupAdmin(groupId) {
+      return isGroupMember(groupId)
+        && get(memberPath(groupId, request.auth.uid)).data.role == "admin";
+    }
+
+    function validGroupData() {
+      return request.resource.data.keys().hasOnly([
+          "name", "createdBy", "visibility", "createdAt"
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.visibility in ["public", "private"]
+        && request.resource.data.createdAt == request.time;
+    }
+
+    function validInviteForGroup(groupId, code) {
+      return signedIn()
+        && exists(invitePath(code))
+        && get(invitePath(code)).data.active == true
+        && get(invitePath(code)).data.groupId == groupId
+        && get(invitePath(code)).data.visibility in ["public", "private"];
+    }
+
+    function validGroupSummary(groupId) {
+      return request.resource.data.keys().hasOnly([
+          "groupId", "name", "visibility"
+        ])
+        && request.resource.data.groupId == groupId
+        && request.resource.data.name is string
+        && request.resource.data.visibility in ["public", "private"];
+    }
+
+    // USER PROFILES AND PRIVACY SETTINGS
+    match /users/{uid} {
+
+      allow read: if isSelf(uid);
+      allow write: if false;
+
+      match /settings/{settingId} {
+
+        allow read: if isSelf(uid);
+
+        allow create, update: if isSelf(uid)
+          && settingId == "privacy"
+          && request.resource.data.keys().hasOnly(["allowGroupAdds"])
+          && request.resource.data.allowGroupAdds is bool;
+
+        allow delete: if false;
+      }
+
+      // PERSONAL GROUP LIST
+      match /groups/{groupId} {
+
+        allow read: if isSelf(uid);
+
+        allow create: if isSelf(uid)
+          && validGroupSummary(groupId)
+          && getAfter(groupPath(groupId)).data.createdBy == uid
+          && getAfter(memberPath(groupId, uid)).data.role == "admin";
+
+        allow update: if isSelf(uid)
+          && validGroupSummary(groupId)
+          && validInviteForGroup(groupId,
+            getAfter(memberPath(groupId, uid)).data.inviteCode);
+
+        allow delete: if false;
+      }
+    }
+
+    // GROUPS
+    match /groups/{groupId} {
+
+      allow read: if isGroupMember(groupId);
+
+      allow create: if signedIn()
+        && validGroupData()
+        && getAfter(memberPath(groupId, request.auth.uid)).data.uid
+          == request.auth.uid
+        && getAfter(memberPath(groupId, request.auth.uid)).data.role
+          == "admin"
+        && getAfter(userGroupPath(request.auth.uid, groupId)).data.groupId
+          == groupId;
+
+      allow update, delete: if false;
+
+      // GROUP MEMBERS
+      match /members/{memberUid} {
+
+        allow read: if isGroupMember(groupId)
+          && (
+            memberUid == request.auth.uid
+            || isGroupAdmin(groupId)
+          );
+
+        // Initial admin or self-joining through an invitation.
+        // Direct addition by another user remains blocked.
+        allow create: if signedIn()
+          && memberUid == request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.joinedAt == request.time
+          && (
+            (
+              request.resource.data.keys().hasOnly([
+                "uid", "role", "joinedAt"
+              ])
+              && request.resource.data.role == "admin"
+              && getAfter(groupPath(groupId)).data.createdBy
+                == request.auth.uid
+              && getAfter(userGroupPath(request.auth.uid, groupId))
+                .data.groupId == groupId
+            )
+            ||
+            (
+              request.resource.data.keys().hasOnly([
+                "uid", "role", "inviteCode", "joinedAt"
+              ])
+              && request.resource.data.role == "member"
+              && request.resource.data.inviteCode is string
+              && validInviteForGroup(
+                groupId,
+                request.resource.data.inviteCode
+              )
+              && exists(groupPath(groupId))
+            )
+          );
+
+        allow update, delete: if false;
+      }
+
+      // GROUP MESSAGES
+      match /messages/{messageId} {
+
+        allow read: if isGroupMember(groupId);
+
+        allow create: if isGroupMember(groupId)
+          && request.resource.data.keys().hasOnly([
+            "senderUid", "text", "createdAt"
+          ])
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 4000
+          && request.resource.data.createdAt == request.time;
+
+        allow update, delete: if false;
+      }
+    }
+
+    // INVITATIONS
+    match /groupInvites/{inviteCode} {
+
+      // Joining users can read a known invitation code.
+      // Listing all invitation documents is prohibited.
+      allow get: if signedIn();
+      allow list: if false;
+
+      // Admins may invite to any group.
+      // Members may invite to public groups only.
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          "groupId",
+          "groupName",
+          "visibility",
+          "createdBy",
+          "active",
+          "createdAt"
+        ])
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.active == true
+        && request.resource.data.groupId is string
+        && request.resource.data.groupName is string
+        && request.resource.data.visibility in ["public", "private"]
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.groupId.size() > 0
+        && request.resource.data.groupName.size() > 0
+        && request.resource.data.groupName.size() <= 80
+        && (
+          (
+            get(memberPath(
+              request.resource.data.groupId,
+              request.auth.uid
+            )).data.role == "admin"
+          )
+          ||
+          (
+            get(memberPath(
+              request.resource.data.groupId,
+              request.auth.uid
+            )).data.role == "member"
+            && get(groupPath(
+              request.resource.data.groupId
+            )).data.visibility == "public"
+            && request.resource.data.visibility == "public"
+          )
+        )
+        && get(groupPath(
+          request.resource.data.groupId
+        )).data.name == request.resource.data.groupName
+        && inviteCode.matches("[A-F0-9]{16}");
+
+      allow update, delete: if false;
+    }
+
+    // DENY EVERYTHING ELSE
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
